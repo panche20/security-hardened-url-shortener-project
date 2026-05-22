@@ -5,13 +5,19 @@ services:
       - "80:80"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - frontend
     depends_on:
       app:
         condition: service_healthy
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 64M
 
   app:
-    image: fastapi:v2
     build:
       context: .
       target: production
@@ -23,6 +29,9 @@ services:
     secrets:
       - redis_password
       - secret_key
+    networks:
+      - frontend
+      - backend
     depends_on:
       redis:
         condition: service_healthy
@@ -33,24 +42,48 @@ services:
       retries: 5
       start_period: 30s
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+        reservations:
+          cpus: "0.25"
+          memory: 128M
 
   redis:
     image: redis:7-alpine
     command: sh -c 'redis-server --requirepass "$$(cat /run/secrets/redis_password)"'
+    secrets:
+      - redis_password
+    networks:
+      - backend
     volumes:
       - redis-data:/data
     healthcheck:
-      test: ["CMD","redis-cli", "-a", "$${cat /run/secrets/redis_password}", "ping"]
+      test: ["CMD-SHELL","redis-cli -a \"$$(cat /run/secrets/redis_password)\" ping | grep PONG || exit 1"]
       interval: 5s
       timeout: 3s
       retries: 3
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
 
 volumes:
   redis-data:
 
+networks:
+  frontend:
+    driver: bridge
+  backend:
+    driver: bridge
+    internal: true
+
 secrets:
   redis_password:
-    file: secrets/redis_password.txt
+    file: ./secrets/redis_password.txt
   secret_key:
-    file: secrets/secret_key.txt
+    file: ./secrets/secret_key.txt

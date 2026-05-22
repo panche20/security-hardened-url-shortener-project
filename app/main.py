@@ -18,10 +18,12 @@ def read_secret(name: str, fallback_env: str = None) -> str:
         return os.getenv(fallback_env, "")
     return ""
 
+redis_password = read_secret("redis_password") or None
+
 r = redis.Redis(
     host=os.getenv("REDIS_HOST", "localhost"),
     port=int(os.getenv("REDIS_PORT", 6379)),
-    password=os.getenv("REDIS_PASSWORD", None),
+    password=redis_password,
     decode_responses=True
 )
 

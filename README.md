@@ -1,219 +1,87 @@
-# Image Security Scanning
+# Production-Grade Hardened URL Shortener
+### 🚀 Week 2 Capstone Project — DevOps & Container Security
 
-What is a CVE?
+This repository contains the blueprints and implementation details for a **Production-Grade, Architecturally Hardened URL Shortener**. The project serves as a comprehensive capstone demonstrating container security, strict microservice isolation, automated CI/CD integration, vulnerability management, and infrastructure resilience.
 
-**CVE = Common Vulnerabilities and Exposures** — a public database of known security flaws in software. 
-Every vulnerability gets an ID like CVE-2024-12345 and a severity score:
+---
 
+## 🏗️ System Architecture & Hardening Overview
+
+The system is designed around a multi-tier microservices pattern structured explicitly to enforce zero-trust security and high availability:
+
+* **Reverse Proxy Layer (Nginx):** Acts as the single ingress gateway. Configured with native rate-limiting rules (`10r/s` with burst tolerances) to mitigate Distributed Denial of Service (DDoS) and brute-force lookup attempts.
+* **Application Layer (FastAPI/Uvicorn):** Operates under an unprivileged user (`appuser`), minimizing host takeover risks if an application-layer vulnerability occurs. Utilizes lazy connections to Redis.
+* **Data Tier (Redis 7):** Completely isolated inside an internal back-end network with zero direct public egress or ingress path. Enforces cryptographic password authorization at runtime.
+
+### 🔒 Core Security Configurations Applied
+
+1. **Strict Network Segmentation:** The network layout isolates tiers completely using standard bridge networks:
+   * `frontend`: Links Nginx and the FastAPI App.
+   * `backend`: Internal-only network (`internal: true`) connecting the FastAPI App and Redis. Nginx cannot route packets to or discover the Redis cluster.
+2. **Cryptographic Secrets Management:** Passwords and application encryption keys are never passed through plain text system environment variables. Instead, they utilize **Docker Secrets**, injected as read-only, group-scoped operational files in `/run/secrets/`.
+3. **Hardened Non-Root Execution:** The application target image drops kernel privileges explicitly at build time, eliminating standard root-level hazards (`USER appuser`).
+4. **Deterministic Resource Caps:** Avoids host starvation or noisy-neighbor issues by binding exact compute windows to containers (`deploy.resources.limits`).
+5. **Vulnerability Purgatory Phase:** Base packages undergo system upgrades inside multi-stage Docker builds. Build artifacts (`pip`, `setuptools`, `wheel`) are purged post-installation to prevent target package tampering or drift.
+
+---
+
+### Step 1 - Clone the repo
 ```
-CRITICAL   → Exploit exists, remote code execution possible
-HIGH       → Serious impact, likely exploitable
-MEDIUM     → Exploitable under specific conditions
-LOW        → Minimal impact
-NEGLIGIBLE → Theoretical, almost no real risk
-```
-
-When you ship a **Docker image**, you're responsible for every CVE in every package inside it — even ones you didn't install directly.
-
-## How Scanners Work
-Tools like Trivy work by:
-
-```
-1. Extracting your image layers
-2. Inventorying every package (apt, pip, npm, etc.)
-3. Checking each package version against CVE databases
-4. Reporting which packages have known vulnerabilities
-         ↓
-   Your fastapi:v1 image might have 200+ CVEs
-   Your fastapi:v3 slim image might have 20
-   Your fastapi:v4 alpine image might have 5
-```
-
-### Step 1 — Install Trivy
-
-### Step 2 — Scan your images from Week 1
-
-```
-# Update vulnerability database first
-trivy image --download-db-only
-
-# Scan your images — watch the numbers change with each version
-trivy image fastapi:v1
-trivy image fastapi:v2
-trivy image fastapi:v3
-trivy image fastapi:v4
+git clone http://github.com/panche20
 ```
 
-### Step 3 — Understand the output
-Trivy output looks like this:
+### Step 2 - Create .env with environment details
 
 ```
-fastapi:v3 (debian 12.5)
-════════════════════════════════════════
-Total: 24 (UNKNOWN: 0, LOW: 16, MEDIUM: 5, HIGH: 3, CRITICAL: 0)
-
-┌─────────────────┬──────────────┬──────────┬────────────────┬───────────────┐
-│    Library      │ Vulnerability│ Severity │ Installed Ver  │  Fixed Ver    │
-├─────────────────┼──────────────┼──────────┼────────────────┼───────────────┤
-│ libssl3         │ CVE-2024-xxx │ HIGH     │ 3.0.11         │ 3.0.13        │
-│ pip             │ CVE-2023-xxx │ MEDIUM   │ 23.0.1         │ 23.1.2        │
-└─────────────────┴──────────────┴──────────┴────────────────┴───────────────┘
+REDIS_HOST=redis
+REDIS_PORT=6379
+APP_PORT=8000
 ```
 
-Key columns:
-
-Library — which package has the vulnerability
-Vulnerability — the CVE ID (look it up at cve.mitre.org)
-Severity — how bad it is
-Installed Ver — what you have
-Fixed Ver — what you need to upgrade to
-
-### Step 4 — Filter to what actually matters
+### Step 3 - Create a directory called secrets
 
 ```
-# Only show HIGH and CRITICAL — ignore noise
-trivy image --severity HIGH,CRITICAL fastapi:v3
+mkdir -p secrets
+echo "strongpassword123" > secrets/redis_password.txt
+echo "my-super-secret-app-key-$(openssl rand -hex 16)" > secrets/secret_key.txt
+chmod 644 secrets/*.txt
+```
 
-# Show only fixable vulnerabilities
-trivy image --severity HIGH,CRITICAL \
-  --ignore-unfixed fastapi:v3
+### Step 4 - Final security checklist
 
-# Scan your production URL shortener image
+```
 cd ~/projects/url-shortener
-trivy image --severity HIGH,CRITICAL \
-  --ignore-unfixed url-shortener-app-1 2>/dev/null || \
+docker compose build --no-cache
+docker compose up -d
+
+# 1. All containers healthy?
+docker compose ps
+
+# 2. No secrets in env?
+docker inspect url-shortener-app-1 \
+  --format '{{range .Config.Env}}{{.}}{{"\n"}}{{end}}'
+
+# 3. Non-root user?
+docker compose exec app whoami
+
+# 4. Network isolation — nginx can't reach redis?
+docker compose exec app python -c "import redis, os; r=redis.Redis(host='redis', port=6379, password=open('/run/secrets/redis_password').read().strip()); print('Connected! Response:', r.ping())"
+
+OR
+
+docker compose exec app python -c "import socket; s = socket.socket(); s.settimeout(2); s.connect(('redis', 6379)); print('Port 6379 is OPEN')"
+
+# 5. Resource limits applied?
+docker stats --no-stream
+
+# 6. Trivy scan clean?
 trivy image --severity HIGH,CRITICAL \
   --ignore-unfixed \
   $(docker compose images -q app)
-```
 
---ignore-unfixed is key for CI pipelines — don't fail builds for vulnerabilities that have no fix yet.
-
-### Step 5 — Scan beyond the image (filesystem, config)
-
-```
-# Scan your project filesystem for vulnerabilities in dependencies
-trivy fs --severity HIGH,CRITICAL ~/projects/url-shortener
-
-# Scan your requirements.txt directly
-trivy fs --severity HIGH,CRITICAL \
-  ~/projects/url-shortener/app/requirements.txt
-
-# Scan for misconfigurations in your Dockerfile
-trivy config ~/projects/url-shortener/Dockerfile
-
-# Scan docker-compose.yml for misconfigs
-trivy config ~/projects/url-shortener/docker-compose.yml
-```
-
-The config scanner catches things like:
-
-Running as root
-No healthcheck defined
-Privileged containers
-Secrets in environment variables
-
-### Step 6 — Generate a report
-
-```
-# JSON report for CI/CD integration
-trivy image --format json \
-  --output trivy-report.json \
-  --severity HIGH,CRITICAL \
-  fastapi:v3
-
-# See the structured output
-cat trivy-report.json | python3 -m json.tool | head -50
-
-# SARIF format (for GitHub Security tab)
-trivy image --format sarif \
-  --output trivy-report.sarif \
-  --severity HIGH,CRITICAL \
-  fastapi:v3
-
-# Summary table only
-trivy image --format table \
-  --severity HIGH,CRITICAL \
-  --ignore-unfixed \
-  fastapi:v3
-```
-
-### Step 7 — Fix vulnerabilities by updating base image
-The most common fix is simply using a newer base image:
-
-```
-# Dockerfile — pin to a specific digest for reproducibility
-# First, find the latest digest
-# FROM python:3.11-slim   ← floating tag, changes over time
-
-# Better — use a recent specific version
-FROM python:3.11.9-slim
-
-# Rebuild with updated base
-docker build -f Dockerfile.v3 -t fastapi:v3-updated \
-  --no-cache .
-
-# Compare CVE counts before and after
-trivy image --severity HIGH,CRITICAL fastapi:v3
-trivy image --severity HIGH,CRITICAL fastapi:v3-updated
-```
-
-Often just rebuilding with --no-cache pulls a fresh base image and eliminates many CVEs.
-
-### Step 8 — Add scanning to your Compose workflow
-Create a scan script you run before every deployment:
-
-```
-cat > ~/projects/url-shortener/scan.sh << 'EOF'
-#!/bin/bash
-set -e
-
-IMAGE=$(docker compose images -q app)
-echo "🔍 Scanning image: $IMAGE"
-
-trivy image \
-  --severity HIGH,CRITICAL \
-  --ignore-unfixed \
-  --exit-code 1 \
-  $IMAGE
-
-echo "✅ No HIGH/CRITICAL vulnerabilities found"
-EOF
-
-chmod +x ~/projects/url-shortener/scan.sh
-
-# Run it
-cd ~/projects/url-shortener
-./scan.sh
-```
-
---exit-code 1 makes Trivy exit with failure if vulnerabilities are found — this is what blocks a CI pipeline.
-
-### Step 9 — Docker Scout (built-in alternative)
-
-```
-# Docker Scout is built into newer Docker versions
-docker scout cves fastapi:v3
-
-# Quick overview
-docker scout quickview fastapi:v3
-
-# Compare two images
-docker scout compare fastapi:v1 fastapi:v3
-```
-
-### Step 10 — Scan a public image before pulling it
-
-```
-# Always scan before using a new base image
-trivy image --severity HIGH,CRITICAL python:3.11-slim
-trivy image --severity HIGH,CRITICAL nginx:alpine
-trivy image --severity HIGH,CRITICAL redis:7-alpine
-
-# Compare slim vs alpine security posture
-trivy image --severity HIGH,CRITICAL python:3.11-slim \
-  2>&1 | tail -5
-trivy image --severity HIGH,CRITICAL python:3.11-alpine \
-```
-  2>&1 | tail -5
+# 7. App works end-to-end?
+curl http://localhost/health
+curl -X POST http://localhost/shorten \
+  -H "Content-Type: application/json" \
+  -d '{"url": "https://github.com"}'
 ```
