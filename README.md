@@ -1,7 +1,9 @@
 # Production-Grade Hardened URL Shortener
+
 ### 🚀 Week 2 Capstone Project — DevOps & Container Security
 
-This repository contains the blueprints and implementation details for a **Production-Grade, Architecturally Hardened URL Shortener**. The project serves as a comprehensive capstone demonstrating container security, strict microservice isolation, automated CI/CD integration, vulnerability management, and infrastructure resilience.
+This repository contains the blueprints and implementation details for a **Production-Grade, Architecturally Hardened URL Shortener**. 
+The project serves as a comprehensive capstone demonstrating container security, strict microservice isolation, automated CI/CD integration, vulnerability management, and infrastructure resilience.
 
 ---
 
@@ -27,7 +29,7 @@ The system is designed around a multi-tier microservices pattern structured expl
 
 ### Step 1 - Clone the repo
 ```
-git clone http://github.com/panche20
+git clone https://github.com/panche20/security-hardened-url-shortener-project
 ```
 
 ### Step 2 - Create .env with environment details
